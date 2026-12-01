@@ -31,12 +31,23 @@ const EXAMPLES = [
   "客户资料能不能导出？",
 ];
 
-export function ChatPanel({ orgSlug }: { orgSlug: string }) {
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+export function ChatPanel({
+  orgSlug,
+  initialConversationId = null,
+  initialTurns = [],
+}: {
+  orgSlug: string;
+  initialConversationId?: string | null;
+  initialTurns?: ChatTurn[];
+}) {
+  const [turns, setTurns] = useState<ChatTurn[]>(initialTurns);
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeCitation, setActiveCitation] = useState<ChatSource | null>(null);
+  const [conversationId, setConversationId] = useState<string | null>(
+    initialConversationId,
+  );
   const isMobile = useIsMobile();
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -93,7 +104,11 @@ export function ChatPanel({ orgSlug }: { orgSlug: string }) {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orgSlug, message: trimmed }),
+        body: JSON.stringify({
+          orgSlug,
+          message: trimmed,
+          ...(conversationId ? { conversationId } : {}),
+        }),
         signal: controller.signal,
       });
 
@@ -104,6 +119,11 @@ export function ChatPanel({ orgSlug }: { orgSlug: string }) {
       }
 
       const rawCitations = response.headers.get("X-Atlas-Citations");
+      const nextConversationId = response.headers.get("X-Atlas-Conversation");
+      if (nextConversationId) {
+        setConversationId(nextConversationId);
+        window.history.replaceState(null, "", `/w/${orgSlug}/chat?c=${nextConversationId}`);
+      }
 
       const citations: ChatSource[] = rawCitations
         ? decodeCitations(rawCitations)

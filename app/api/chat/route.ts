@@ -41,7 +41,7 @@ function resolveChatModel() {
     apiKey,
   });
 
-  return provider(modelId);
+  return { model: provider(modelId), modelId };
 }
 
 const chatRequestSchema = z.object({
@@ -161,21 +161,50 @@ export async function POST(request: NextRequest): Promise<Response> {
     sources,
     history: history,
   });
+  const { model, modelId } = resolveChatModel();
 
   const result = streamText({
-    model: resolveChatModel(),
+    model,
     system: chatPrompt.system,
     messages: chatPrompt.messages,
     temperature: 0.2,
-    onEnd: ({text,usage}) => {
-        console.log(text,usage);
-        if(!text.trim()) {
-            return;
-        }
-    }
+    onEnd: async ({ text, usage }) => {
+      console.log(text, usage);
+      if (!text.trim()) {
+        return;
+      }
+      try {
+        await withTenantTransaction({ userId, orgId }, async (tx) => {
+          await appendMessage(tx, {
+            orgId,
+            conversationId,
+            role: "assistant",
+            content: text,
+            citations: sources.map((source) => ({
+              chunkId: source.chunkId,
+              documentId: source.documentId,
+              documentTitle: source.documentTitle,
+              chunkIndex: source.chunkIndex,
+              section: source.section,
+              score: source.score,
+              content: source.content.slice(0, 600),
+            })),
+            model: modelId,
+            promptTokens: usage.inputTokens,
+            completionTokens: usage.outputTokens,
+            latencyMs: Date.now() - startedAt,
+          });
+        });
+      } catch (error) {
+        console.error("[chat] 保存回答失败", error);
+      }
+    },
   });
 
   return result.toTextStreamResponse({
-    headers: { "X-Atlas-Citations": encodeCitations(sources) },
+    headers: {
+      "X-Atlas-Citations": encodeCitations(sources),
+      "X-Atlas-Conversation": conversationId,
+    },
   });
 }

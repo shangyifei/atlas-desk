@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 
 import {
   conversations,
@@ -160,4 +160,65 @@ export async function listConversations(
     )
     .orderBy(desc(conversations.updatedAt))
     .limit(input.limit ?? 20);
+}
+
+
+export interface ChatTurnRecord {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: StoredCitation[];
+  createdAt: Date;
+}
+
+export interface ConversationSession {
+  conversation: ConversationRow;
+  turns: ChatTurnRecord[];
+}
+
+/** 加载一个会话的完整消息（用于页面渲染） */
+export async function loadConversationTurns(
+  transaction: TenantTransaction,
+  input: {
+    orgId: string;
+    userId: string;
+    conversationId: string;
+    maxTurns?: number;
+  },
+): Promise<ConversationSession | null> {
+  const conversation = await findConversation(transaction, {
+    orgId: input.orgId,
+    userId: input.userId,
+    conversationId: input.conversationId,
+  });
+
+  if (!conversation) {
+    return null;
+  }
+
+  const rows = await transaction
+    .select({
+      id: messages.id,
+      role: messages.role,
+      content: messages.content,
+      citations: messages.citations,
+      createdAt: messages.createdAt,
+    })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.orgId, input.orgId),
+        eq(messages.conversationId, input.conversationId),
+      ),
+    )
+    .orderBy(asc(messages.createdAt))
+    .limit(input.maxTurns ?? 200);
+
+  return {
+    conversation,
+    turns: rows.map((row) => ({
+      ...row,
+      citations: row.citations ?? [],
+    })),
+  };
 }
