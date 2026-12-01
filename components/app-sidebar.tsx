@@ -9,13 +9,15 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import { signOutAction } from "@/lib/actions/auth";
 import type { UserMembership } from "@/db/access/memberships";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import type { ConversationRow } from "@/db/access/chat";
+import { PlusIcon, MessageSquareIcon } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -44,6 +46,7 @@ interface AppSidebarProps {
   userName: string;
   userEmail: string;
   memberships: UserMembership[];
+  conversations: Array<{ id: string; title: string; timeLabel: string }>;
 }
 
 export function AppSidebar({
@@ -52,10 +55,12 @@ export function AppSidebar({
   userName,
   userEmail,
   memberships,
+  conversations,
 }: AppSidebarProps) {
   const pathname = usePathname();
   const basePath = `/w/${orgSlug}`;
-
+  const searchParams = useSearchParams();
+  const currentConversationId = searchParams.get("c");
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
@@ -157,6 +162,45 @@ export function AppSidebar({
                     {membership.orgSlug === orgSlug ? (
                       <Badge variant="secondary">当前</Badge>
                     ) : null}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>最近会话</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={
+                    pathname === `${basePath}/chat` && !currentConversationId
+                  }
+                  render={<Link href={`${basePath}/chat`} />}
+                  tooltip="新对话"
+                >
+                  <PlusIcon />
+                  <span>新对话</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+
+              {conversations.map((conversation) => (
+                <SidebarMenuItem key={conversation.id}>
+                  <SidebarMenuButton
+                    isActive={currentConversationId === conversation.id}
+                    tooltip={conversation.title ?? "未命名对话"}
+                    render={
+                      <Link href={`${basePath}/chat?c=${conversation.id}`} />
+                    }
+                  >
+                    <MessageSquareIcon />
+                    <span className="flex-1 truncate">
+                      {conversation.title}
+                    </span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                      {conversation.timeLabel}
+                    </span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}

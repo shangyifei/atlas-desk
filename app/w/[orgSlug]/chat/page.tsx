@@ -33,6 +33,7 @@ async function ChatShell({
   if (!c || !UUID_PATTERN.test(c)) {
     return (
       <ChatPanel
+        key="new"
         orgSlug={orgSlug}
         initialConversationId={null}
         initialTurns={[]}
@@ -55,6 +56,7 @@ async function ChatShell({
     if (!data) {
       return (
         <ChatPanel
+          key="new"
           orgSlug={orgSlug}
           initialConversationId={null}
           initialTurns={[]}
@@ -81,6 +83,7 @@ async function ChatShell({
 
     return (
       <ChatPanel
+        key={data.conversation.id}
         orgSlug={orgSlug}
         initialConversationId={data.conversation.id}
         initialTurns={turns}
