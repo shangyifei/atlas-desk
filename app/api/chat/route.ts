@@ -20,6 +20,7 @@ import {
   appendMessage,
 } from "@/db/access/chat";
 import { hi } from "zod/v4/locales";
+import { rewriteQuery } from "@/lib/chat/rewrite";
 
 // export const runtime = "nodejs";
 
@@ -84,13 +85,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
   const orgId = membership.orgId;
 
-  let embedQuestion: number[] | null = null;
-
-  try {
-    embedQuestion = await embedText(message);
-  } catch (error) {
-    console.warn("embedText 失败，降级为纯关键词搜索", error);
-  }
+  const { model, modelId } = resolveChatModel();
   const startedAt = Date.now();
 
   const prepared = await withTenantTransaction(
@@ -120,23 +115,8 @@ export async function POST(request: NextRequest): Promise<Response> {
         conversationId,
         limit: 12,
       });
-      await appendMessage(tx, {
-        orgId,
-        conversationId,
-        role: "user",
-        content: message,
-      });
-      const hitChunks = await searchChunksHybrid(
-        tx,
-        orgId,
-        message,
-        embedQuestion,
-        {
-          limit: 5,
-          candidateLimit: 20,
-        },
-      );
-      return { conversationId, history, hitChunks };
+
+      return { conversationId, history };
     },
   );
 
@@ -144,7 +124,46 @@ export async function POST(request: NextRequest): Promise<Response> {
     return Response.json({ error: "会话不存在或无权访问" }, { status: 404 });
   }
 
-  const { conversationId, history, hitChunks } = prepared;
+  const { conversationId, history } = prepared;
+
+  const rewriteEnabled = process.env.ENABLE_QUERY_REWRITE === "true";
+
+  const searchQuery = rewriteEnabled
+    ? await rewriteQuery(model, { question: message, history })
+    : message;
+  console.log(`[chat] 原始问题: ${message}`);
+  console.log(`[chat] 检索问题: ${searchQuery}`);
+
+  let embedQuestion: number[] | null = null;
+
+  try {
+    embedQuestion = await embedText(message);
+  } catch (error) {
+    console.warn("embedText 失败，降级为纯关键词搜索", error);
+  }
+
+  // ── 6. 事务二：写用户消息 + 检索
+  const hitChunks: HybridSearchResult[] = await withTenantTransaction(
+    { userId, orgId },
+    async (transaction) => {
+      await appendMessage(transaction, {
+        orgId,
+        conversationId,
+        role: "user",
+        content: message, // 存原始问题
+      });
+
+      return searchChunksHybrid(
+        transaction,
+        orgId,
+        searchQuery, // 用改写后的问题检索
+        embedQuestion,
+        { limit: 5, candidateLimit: 20 },
+      );
+    },
+  );
+
+  //映射资料
   const sources: ChatSource[] = hitChunks.map((chunk, index) => ({
     index: index + 1,
     chunkId: chunk.id,
@@ -159,9 +178,8 @@ export async function POST(request: NextRequest): Promise<Response> {
   const chatPrompt = buildChatPrompt({
     question: message,
     sources,
-    history: history,
+    history,
   });
-  const { model, modelId } = resolveChatModel();
 
   const result = streamText({
     model,
