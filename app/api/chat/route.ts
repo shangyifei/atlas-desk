@@ -21,6 +21,10 @@ import {
 } from "@/db/access/chat";
 import { hi } from "zod/v4/locales";
 import { rewriteQuery } from "@/lib/chat/rewrite";
+import { checkRateLimit } from "@/lib/rate-limit";
+
+const CHAT_RATE_LIMIT = 20;
+const CHAT_RATE_WINDOW_SECONDS = 60;
 
 // export const runtime = "nodejs";
 
@@ -75,6 +79,27 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
 
   const userId = session.user.id;
+
+  // ── 限流：认证之后，因为要按 userId 计数
+  const rateLimit = await checkRateLimit(
+    `chat:${userId}`,
+    CHAT_RATE_LIMIT,
+    CHAT_RATE_WINDOW_SECONDS,
+  );
+
+  if (!rateLimit.allowed) {
+    return Response.json(
+      {
+        error: `请求过于频繁，请 ${rateLimit.resetSeconds} 秒后重试`,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rateLimit.resetSeconds),
+        },
+      },
+    );
+  }
   const memberships = await listUserMemberships(userId);
 
   const membership = memberships.find(

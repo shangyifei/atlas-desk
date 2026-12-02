@@ -17,7 +17,8 @@
     "test": "vitest run",
     "embed:backfill": "tsx scripts/embed-chunks.ts",
     "worker": "tsx scripts/worker.ts",
-    "enqueue:test": "tsx scripts/enqueue-test.ts"
+    "enqueue:test": "tsx scripts/enqueue-test.ts",
+    "test:rate-limit": "tsx scripts/test-rate-limit.ts"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.96",
