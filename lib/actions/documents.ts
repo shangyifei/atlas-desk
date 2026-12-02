@@ -5,6 +5,8 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { listUserMemberships } from "@/db/access/memberships";
 import { ingestMarkdown } from "@/lib/ingestion/ingest";
+import { createPendingIngestion } from "@/lib/ingestion/pipeline";
+import { ingestionQueue } from "@/lib/queue/ingestion";
 
 import { and, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
@@ -49,9 +51,7 @@ export async function uploadDocument(
   }
 
   const filename = file.name;
-  const extension = filename
-    .slice(filename.lastIndexOf("."))
-    .toLowerCase();
+  const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
 
   if (!ALLOWED_EXTENSIONS.includes(extension)) {
     return {
@@ -65,9 +65,7 @@ export async function uploadDocument(
   }
 
   const memberships = await listUserMemberships(session.user.id);
-  const membership = memberships.find(
-    (item) => item.orgSlug === orgSlug,
-  );
+  const membership = memberships.find((item) => item.orgSlug === orgSlug);
 
   if (!membership) {
     return { status: "error", message: "当前账号不属于该组织" };
@@ -75,7 +73,17 @@ export async function uploadDocument(
 
   const text = await file.text();
 
-  const result = await ingestMarkdown({
+  // const result = await ingestMarkdown({
+  //   orgId: membership.orgId,
+  //   spaceId,
+  //   userId: session.user.id,
+  //   markdown: text,
+  //   title: filename.replace(/\.[^.]+$/, ""),
+  //   originalFilename: filename,
+  //   mimeType: file.type || "text/markdown",
+  //   sizeBytes: file.size,
+  // });
+  const result = await createPendingIngestion({
     orgId: membership.orgId,
     spaceId,
     userId: session.user.id,
@@ -85,7 +93,22 @@ export async function uploadDocument(
     mimeType: file.type || "text/markdown",
     sizeBytes: file.size,
   });
-
+  if (result.status === "queued") {
+    try {
+      await ingestionQueue.add("process", {
+        orgId: membership.orgId,
+        userId: session.user.id,
+        documentId: result.documentId,
+        documentVersionId: result.versionId,
+      });
+    } catch (error) {
+      console.error("[upload] 任务入队失败", error);
+      return {
+        status: "error",
+        message: "任务提交失败，请稍后重试",
+      };
+    }
+  }
   if (result.status === "duplicate") {
     return {
       status: "error",
@@ -105,7 +128,7 @@ export async function uploadDocument(
 
   return {
     status: "success",
-    message: `已导入《${filename}》，生成 ${result.chunkCount} 个片段`,
+    message: `《${filename}》已加入处理队列，请稍后刷新查看`,
   };
 }
 
@@ -124,9 +147,7 @@ export async function deleteDocument(formData: FormData): Promise<void> {
   }
 
   const memberships = await listUserMemberships(session.user.id);
-  const membership = memberships.find(
-    (item) => item.orgSlug === orgSlug,
-  );
+  const membership = memberships.find((item) => item.orgSlug === orgSlug);
 
   if (!membership) {
     throw new Error("当前账号不属于该组织");

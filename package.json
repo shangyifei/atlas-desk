@@ -15,16 +15,20 @@
     "kb:search": "tsx scripts/search.ts",
     "test:db": "vitest run tests/rls.test.ts tests/tenant.test.ts tests/document-rls.test.ts tests/ingest.test.ts tests/ingest.visibility.test.ts tests/vector-search.test.ts",
     "test": "vitest run",
-    "embed:backfill": "tsx scripts/embed-chunks.ts"
+    "embed:backfill": "tsx scripts/embed-chunks.ts",
+    "worker": "tsx scripts/worker.ts",
+    "enqueue:test": "tsx scripts/enqueue-test.ts"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.96",
     "@base-ui/react": "^1.9.0",
     "ai": "^7.0.184",
     "bcryptjs": "^3.0.3",
+    "bullmq": "^6.7.10",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "drizzle-orm": "^0.45.4",
+    "ioredis": "^6.1.0",
     "lucide-react": "^1.79.0",
     "next": "16.4.6",
     "next-auth": "5.0.0-beta.32",
