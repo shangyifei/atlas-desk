@@ -186,6 +186,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     system: chatPrompt.system,
     messages: chatPrompt.messages,
     temperature: 0.2,
+    maxOutputTokens: 800,
     onEnd: async ({ text, usage }) => {
       console.log(text, usage);
       if (!text.trim()) {
