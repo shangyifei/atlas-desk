@@ -1,11 +1,15 @@
-import { asc } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import {
   BookOpenIcon,
+  CoinsIcon,
   FileTextIcon,
   MessageSquareTextIcon,
+  ShieldAlertIcon,
+  TimerIcon,
 } from "lucide-react";
 import { Suspense } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -13,10 +17,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { knowledgeSpaces } from "@/db/schema";
+import { documents, knowledgeSpaces } from "@/db/schema";
 import { withTenantTransaction } from "@/db/tenant";
 import { requireWorkspace } from "@/lib/auth/workspace";
+import { getMonthlyUsage } from "@/lib/usage";
 
 export default function DashboardPage({
   params,
@@ -36,25 +40,110 @@ async function DashboardContent({
   params: Promise<{ orgSlug: string }>;
 }) {
   const { orgSlug } = await params;
+  const { session, membership } = await requireWorkspace(orgSlug);
 
-  const { session, membership } =
-    await requireWorkspace(orgSlug);
+  const { spaces, documentCount, usage } =
+    await withTenantTransaction(
+      {
+        userId: session.user.id,
+        orgId: membership.orgId,
+      },
+      async (transaction) => {
+        const spaceRows = await transaction
+          .select({
+            id: knowledgeSpaces.id,
+            name: knowledgeSpaces.name,
+            description: knowledgeSpaces.description,
+            documentCount: sql<number>`count(${documents.id})::int`,
+          })
+          .from(knowledgeSpaces)
+          .leftJoin(
+            documents,
+            and(
+              eq(documents.spaceId, knowledgeSpaces.id),
+              isNull(documents.deletedAt),
+            ),
+          )
+          .where(eq(knowledgeSpaces.orgId, membership.orgId))
+          .groupBy(
+            knowledgeSpaces.id,
+            knowledgeSpaces.name,
+            knowledgeSpaces.description,
+          )
+          .orderBy(asc(knowledgeSpaces.name));
 
-  const spaces = await withTenantTransaction(
+        const [docTotal] = await transaction
+          .select({
+            count: sql<number>`count(*)::int`,
+          })
+          .from(documents)
+          .where(
+            and(
+              eq(documents.orgId, membership.orgId),
+              isNull(documents.deletedAt),
+            ),
+          );
+
+        return {
+          spaces: spaceRows,
+          documentCount: Number(docTotal?.count ?? 0),
+          usage: await getMonthlyUsage(
+            transaction,
+            membership.orgId,
+          ),
+        };
+      },
+    );
+
+  const formatMs = (value: number | null) =>
+    value ? `${(value / 1000).toFixed(1)}s` : "—";
+
+  const refusalRate =
+    usage.requests > 0
+      ? `${(
+          (usage.refusals / usage.requests) *
+          100
+        ).toFixed(1)}%`
+      : "—";
+
+  const scaleStats = [
     {
-      userId: session.user.id,
-      orgId: membership.orgId,
+      title: "知识空间",
+      value: spaces.length,
+      icon: <BookOpenIcon className="size-4" />,
     },
-    async (transaction) => {
-      return transaction
-        .select({
-          name: knowledgeSpaces.name,
-          description: knowledgeSpaces.description,
-        })
-        .from(knowledgeSpaces)
-        .orderBy(asc(knowledgeSpaces.name));
+    {
+      title: "文档",
+      value: documentCount,
+      icon: <FileTextIcon className="size-4" />,
     },
-  );
+    {
+      title: "本月问答",
+      value: usage.requests,
+      icon: <MessageSquareTextIcon className="size-4" />,
+    },
+  ];
+
+  const usageStats = [
+    {
+      title: "Token 消耗",
+      value: usage.totalTokens.toLocaleString("zh-CN"),
+      hint: `输入 ${usage.inputTokens.toLocaleString("zh-CN")} · 输出 ${usage.outputTokens.toLocaleString("zh-CN")}`,
+      icon: <CoinsIcon className="size-4" />,
+    },
+    {
+      title: "平均延迟",
+      value: formatMs(usage.avgLatencyMs),
+      hint: `P95 ${formatMs(usage.p95LatencyMs)}`,
+      icon: <TimerIcon className="size-4" />,
+    },
+    {
+      title: "拒答率",
+      value: refusalRate,
+      hint: `共 ${usage.refusals} 次拒答`,
+      icon: <ShieldAlertIcon className="size-4" />,
+    },
+  ];
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">
@@ -68,23 +157,26 @@ async function DashboardContent({
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <MetricCard
-          title="知识空间"
-          value={spaces.length}
-          icon={<BookOpenIcon className="size-4" />}
-        />
-        <MetricCard
-          title="文档"
-          value={0}
-          icon={<FileTextIcon className="size-4" />}
-        />
-        <MetricCard
-          title="今日问答"
-          value={0}
-          icon={
-            <MessageSquareTextIcon className="size-4" />
-          }
-        />
+        {scaleStats.map((stat) => (
+          <MetricCard
+            key={stat.title}
+            title={stat.title}
+            value={stat.value}
+            icon={stat.icon}
+          />
+        ))}
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        {usageStats.map((stat) => (
+          <MetricCard
+            key={stat.title}
+            title={stat.title}
+            value={stat.value}
+            hint={stat.hint}
+            icon={stat.icon}
+          />
+        ))}
       </div>
 
       <Card>
@@ -96,28 +188,31 @@ async function DashboardContent({
         </CardHeader>
 
         <CardContent>
-          <div className="space-y-2">
-            {spaces.map((space) => (
-              <div
-                key={space.name}
-                className="flex items-center justify-between rounded-lg border px-4 py-3"
-              >
-                <div>
-                  <p className="font-medium">
-                    {space.name}
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    {space.description ??
-                      "暂无描述"}
-                  </p>
-                </div>
+          {spaces.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              还没有知识空间。
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {spaces.map((space) => (
+                <div
+                  key={space.id}
+                  className="flex items-center justify-between rounded-lg border px-4 py-3"
+                >
+                  <div>
+                    <p className="font-medium">{space.name}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {space.description ?? "暂无描述"}
+                    </p>
+                  </div>
 
-                <Badge variant="outline">
-                  Ready
-                </Badge>
-              </div>
-            ))}
-          </div>
+                  <Badge variant="outline">
+                    {space.documentCount} 份文档
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
@@ -127,10 +222,12 @@ async function DashboardContent({
 function MetricCard({
   title,
   value,
+  hint,
   icon,
 }: {
   title: string;
-  value: number;
+  value: number | string;
+  hint?: string;
   icon: React.ReactNode;
 }) {
   return (
@@ -140,9 +237,12 @@ function MetricCard({
           {icon}
           {title}
         </CardDescription>
-        <CardTitle className="text-2xl">
-          {value}
-        </CardTitle>
+
+        <CardTitle className="text-2xl">{value}</CardTitle>
+
+        {hint ? (
+          <p className="text-xs text-muted-foreground">{hint}</p>
+        ) : null}
       </CardHeader>
     </Card>
   );
