@@ -2,6 +2,8 @@ import { Suspense } from "react";
 import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
+import { IngestionWatcher } from "@/components/ingestion-watcher";
+
 import {
   Card,
   CardContent,
@@ -51,27 +53,24 @@ async function KnowledgeContent({
       orgId: membership.orgId,
     },
     async (transaction) => ({
-      spaces: await listKnowledgeSpaces(
-        transaction,
-        membership.orgId,
-      ),
-      documents: await listDocuments(
-        transaction,
-        membership.orgId,
-      ),
+      spaces: await listKnowledgeSpaces(transaction, membership.orgId),
+      documents: await listDocuments(transaction, membership.orgId),
     }),
   );
 
-  const spaceNames = new Map(
-    spaces.map((space) => [space.id, space.name]),
+  const hasPending = documents.some(
+    (document) =>
+      document.latestVersion?.status === "pending" ||
+      document.latestVersion?.status === "processing",
   );
+
+  const spaceNames = new Map(spaces.map((space) => [space.id, space.name]));
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">
+      <IngestionWatcher active={hasPending} />
       <div>
-        <h1 className="font-heading text-2xl font-semibold">
-          知识库
-        </h1>
+        <h1 className="font-heading text-2xl font-semibold">知识库</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {membership.orgName} 的文档会先解析、切块，再进入可检索状态。
         </p>
@@ -99,9 +98,7 @@ async function KnowledgeContent({
       <Card>
         <CardHeader>
           <CardTitle>文档列表</CardTitle>
-          <CardDescription>
-            共 {documents.length} 份文档
-          </CardDescription>
+          <CardDescription>共 {documents.length} 份文档</CardDescription>
         </CardHeader>
 
         <CardContent>
@@ -116,9 +113,7 @@ async function KnowledgeContent({
                   key={document.id}
                   document={document}
                   orgSlug={orgSlug}
-                  spaceName={
-                    spaceNames.get(document.spaceId) ?? "未知空间"
-                  }
+                  spaceName={spaceNames.get(document.spaceId) ?? "未知空间"}
                 />
               ))}
             </div>
