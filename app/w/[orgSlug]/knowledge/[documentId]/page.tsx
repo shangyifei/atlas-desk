@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { can } from "@/lib/auth/rbac";
 import {
   Card,
   CardContent,
@@ -49,11 +50,7 @@ async function DocumentDetailContent({
       orgId: membership.orgId,
     },
     (transaction) =>
-      getDocumentDetail(
-        transaction,
-        membership.orgId,
-        documentId,
-      ),
+      getDocumentDetail(transaction, membership.orgId, documentId),
   );
 
   if (!detail) {
@@ -106,14 +103,12 @@ async function DocumentDetailContent({
               </div>
 
               <p>
-                <span className="text-muted-foreground">版本</span>{" "}
-                v{detail.version.version}
+                <span className="text-muted-foreground">版本</span> v
+                {detail.version.version}
               </p>
 
               <p className="break-all">
-                <span className="text-muted-foreground">
-                  checksum
-                </span>{" "}
+                <span className="text-muted-foreground">checksum</span>{" "}
                 <span className="font-mono text-xs">
                   {detail.version.checksum}
                 </span>
@@ -133,9 +128,7 @@ async function DocumentDetailContent({
 
       <Card>
         <CardHeader>
-          <CardTitle>
-            切块预览（{detail.chunks.length}）
-          </CardTitle>
+          <CardTitle>切块预览（{detail.chunks.length}）</CardTitle>
           <CardDescription>
             每块显示章节归属和字符区间，后续引用定位用的是同一组偏移。
           </CardDescription>
@@ -144,40 +137,35 @@ async function DocumentDetailContent({
         <CardContent>
           <div className="space-y-3">
             {detail.chunks.map((chunk) => (
-              <div
-                key={chunk.id}
-                className="rounded-lg border p-3"
-              >
+              <div key={chunk.id} className="rounded-lg border p-3">
                 <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                  <Badge variant="outline">
-                    #{chunk.chunkIndex}
-                  </Badge>
+                  <Badge variant="outline">#{chunk.chunkIndex}</Badge>
                   <span>{chunk.section ?? "无章节"}</span>
                   <span>·</span>
                   <span>约 {chunk.tokenCount} tokens</span>
                 </div>
 
-                <p className="whitespace-pre-wrap text-sm">
-                  {chunk.content}
-                </p>
+                <p className="whitespace-pre-wrap text-sm">{chunk.content}</p>
               </div>
             ))}
           </div>
         </CardContent>
       </Card>
 
-      <form action={deleteDocument}>
-        <input type="hidden" name="orgSlug" value={orgSlug} />
-        <input
-          type="hidden"
-          name="documentId"
-          value={detail.id}
-        />
+      {can(membership.role, "document:delete") ? (
+        <form action={deleteDocument}>
+          <input type="hidden" name="orgSlug" value={orgSlug} />
+          <input type="hidden" name="documentId" value={detail.id} />
 
-        <Button type="submit" variant="destructive">
-          删除文档
-        </Button>
-      </form>
+          <Button type="submit" variant="destructive">
+            删除文档
+          </Button>
+        </form>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          你没有删除文档的权限，请联系知识管理员
+        </p>
+      )}
     </div>
   );
 }

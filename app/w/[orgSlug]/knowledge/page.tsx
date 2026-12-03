@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { IngestionWatcher } from "@/components/ingestion-watcher";
+import { can } from "@/lib/auth/rbac";
 
 import {
   Card,
@@ -29,22 +30,27 @@ const statusLabels = {
 
 export default function KnowledgePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
+  searchParams: Promise<{ denied?: string }>;
 }) {
   return (
     <Suspense fallback={<p>正在加载知识库...</p>}>
-      <KnowledgeContent params={params} />
+      <KnowledgeContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
 async function KnowledgeContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
+  searchParams: Promise<{ denied?: string }>;
 }) {
   const { orgSlug } = await params;
+  const { denied } = await searchParams;
   const { session, membership } = await requireWorkspace(orgSlug);
 
   const { spaces, documents } = await withTenantTransaction(
@@ -68,6 +74,11 @@ async function KnowledgeContent({
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">
+      {denied === "1" ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          你没有删除文档的权限。
+        </div>
+      ) : null}
       <IngestionWatcher active={hasPending} />
       <div>
         <h1 className="font-heading text-2xl font-semibold">知识库</h1>
@@ -86,11 +97,24 @@ async function KnowledgeContent({
 
         <CardContent>
           {spaces.length === 0 ? (
+           
             <p className="text-sm text-muted-foreground">
               该组织还没有知识空间，请先创建。
+          
             </p>
-          ) : (
+          ) : can(membership.role, "document:write") ? (
             <UploadForm orgSlug={orgSlug} spaces={spaces} />
+            
+          ) : (
+            <Card>
+              <CardHeader>
+                <CardTitle>只读访问</CardTitle>
+                <CardDescription>
+                  你的角色是「客服专员」，可以查看和提问，但无法上传文档。
+                  如需导入资料，请联系知识管理员。
+                </CardDescription>
+              </CardHeader>
+            </Card>
           )}
         </CardContent>
       </Card>

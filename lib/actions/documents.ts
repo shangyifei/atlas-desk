@@ -13,6 +13,7 @@ import { redirect } from "next/navigation";
 
 import { documents } from "@/db/schema";
 import { withTenantTransaction } from "@/db/tenant";
+import { can } from "@/lib/auth/rbac";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".md", ".markdown", ".mdx", ".txt"];
@@ -69,6 +70,13 @@ export async function uploadDocument(
 
   if (!membership) {
     return { status: "error", message: "当前账号不属于该组织" };
+  }
+
+  if (!can(membership.role, "document:write")) {
+    return {
+      status: "error",
+      message: "你没有上传文档的权限，请联系组织管理员",
+    };
   }
 
   const text = await file.text();
@@ -152,7 +160,9 @@ export async function deleteDocument(formData: FormData): Promise<void> {
   if (!membership) {
     throw new Error("当前账号不属于该组织");
   }
-
+  if (!can(membership.role, "document:delete")) {
+    redirect(`/w/${orgSlug}/knowledge?denied=1`);
+  }
   await withTenantTransaction(
     {
       userId: session.user.id,
