@@ -70,6 +70,8 @@ export const organizations = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
+    //每月 Token配额，超出后/api/chat 返回402
+    monthlyTokenQuota: integer("monthly_token_quota").default(1_000_000).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

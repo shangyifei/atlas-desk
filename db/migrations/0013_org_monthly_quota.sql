@@ -1,0 +1,1 @@
+ALTER TABLE "organizations" ADD COLUMN "monthly_token_quota" integer DEFAULT 1000000 NOT NULL;

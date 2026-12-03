@@ -1,9 +1,12 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { streamText } from "ai";
-
+import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 
 import { auth } from "@/auth";
+import { organizations } from "@/db/schema";
+import { evaluateQuota } from "@/lib/quota";
+import { getMonthlyUsage } from "@/lib/usage";
 import {
   searchChunksHybrid,
   type HybridSearchResult,
@@ -109,7 +112,38 @@ export async function POST(request: NextRequest): Promise<Response> {
     return Response.json({ error: "无权访问该组织" }, { status: 403 });
   }
   const orgId = membership.orgId;
+  // ── 配额检查：放在检索之前，超额请求不浪费 embedding 调用
+  const quota = await withTenantTransaction(
+    { userId, orgId },
+    async (transaction) => {
+      const [org] = await transaction
+        .select({
+          limit: organizations.monthlyTokenQuota,
+        })
+        .from(organizations)
+        .where(eq(organizations.id, orgId))
+        .limit(1);
 
+      const usage = await getMonthlyUsage(transaction, orgId);
+
+      return evaluateQuota(usage.totalTokens, org?.limit ?? 1_000_000);
+    },
+  );
+
+  if (!quota.allowed) {
+    return Response.json(
+      {
+        error: `本月 Token 配额已用尽（${quota.used.toLocaleString()} / ${quota.limit.toLocaleString()}），请联系组织管理员调整配额或等待下月重置`,
+      },
+      {
+        status: 402,
+        headers: {
+          "X-Quota-Used": String(quota.used),
+          "X-Quota-Limit": String(quota.limit),
+        },
+      },
+    );
+  }
   const { model, modelId } = resolveChatModel();
   const startedAt = Date.now();
 

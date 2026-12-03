@@ -17,10 +17,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { documents, knowledgeSpaces } from "@/db/schema";
+import { documents, knowledgeSpaces, organizations } from "@/db/schema";
 import { withTenantTransaction } from "@/db/tenant";
 import { requireWorkspace } from "@/lib/auth/workspace";
 import { getMonthlyUsage } from "@/lib/usage";
+import { evaluateQuota } from "@/lib/quota";
 
 export default function DashboardPage({
   params,
@@ -42,68 +43,68 @@ async function DashboardContent({
   const { orgSlug } = await params;
   const { session, membership } = await requireWorkspace(orgSlug);
 
-  const { spaces, documentCount, usage } =
-    await withTenantTransaction(
-      {
-        userId: session.user.id,
-        orgId: membership.orgId,
-      },
-      async (transaction) => {
-        const spaceRows = await transaction
-          .select({
-            id: knowledgeSpaces.id,
-            name: knowledgeSpaces.name,
-            description: knowledgeSpaces.description,
-            documentCount: sql<number>`count(${documents.id})::int`,
-          })
-          .from(knowledgeSpaces)
-          .leftJoin(
-            documents,
-            and(
-              eq(documents.spaceId, knowledgeSpaces.id),
-              isNull(documents.deletedAt),
-            ),
-          )
-          .where(eq(knowledgeSpaces.orgId, membership.orgId))
-          .groupBy(
-            knowledgeSpaces.id,
-            knowledgeSpaces.name,
-            knowledgeSpaces.description,
-          )
-          .orderBy(asc(knowledgeSpaces.name));
-
-        const [docTotal] = await transaction
-          .select({
-            count: sql<number>`count(*)::int`,
-          })
-          .from(documents)
-          .where(
-            and(
-              eq(documents.orgId, membership.orgId),
-              isNull(documents.deletedAt),
-            ),
-          );
-
-        return {
-          spaces: spaceRows,
-          documentCount: Number(docTotal?.count ?? 0),
-          usage: await getMonthlyUsage(
-            transaction,
-            membership.orgId,
+  const { spaces, documentCount, usage, quota } = await withTenantTransaction(
+    {
+      userId: session.user.id,
+      orgId: membership.orgId,
+    },
+    async (transaction) => {
+      const spaceRows = await transaction
+        .select({
+          id: knowledgeSpaces.id,
+          name: knowledgeSpaces.name,
+          description: knowledgeSpaces.description,
+          documentCount: sql<number>`count(${documents.id})::int`,
+        })
+        .from(knowledgeSpaces)
+        .leftJoin(
+          documents,
+          and(
+            eq(documents.spaceId, knowledgeSpaces.id),
+            isNull(documents.deletedAt),
           ),
-        };
-      },
-    );
+        )
+        .where(eq(knowledgeSpaces.orgId, membership.orgId))
+        .groupBy(
+          knowledgeSpaces.id,
+          knowledgeSpaces.name,
+          knowledgeSpaces.description,
+        )
+        .orderBy(asc(knowledgeSpaces.name));
+
+      const [docTotal] = await transaction
+        .select({
+          count: sql<number>`count(*)::int`,
+        })
+        .from(documents)
+        .where(
+          and(
+            eq(documents.orgId, membership.orgId),
+            isNull(documents.deletedAt),
+          ),
+        );
+      const [org] = await transaction
+        .select({ limit: organizations.monthlyTokenQuota })
+        .from(organizations)
+        .where(eq(organizations.id, membership.orgId))
+        .limit(1);
+      const usage = await getMonthlyUsage(transaction, membership.orgId);
+      const quota = evaluateQuota(usage.totalTokens, org?.limit ?? 1_000_000);
+      return {
+        spaces: spaceRows,
+        documentCount: Number(docTotal?.count ?? 0),
+        usage: usage,
+        quota: quota,
+      };
+    },
+  );
 
   const formatMs = (value: number | null) =>
     value ? `${(value / 1000).toFixed(1)}s` : "—";
 
   const refusalRate =
     usage.requests > 0
-      ? `${(
-          (usage.refusals / usage.requests) *
-          100
-        ).toFixed(1)}%`
+      ? `${((usage.refusals / usage.requests) * 100).toFixed(1)}%`
       : "—";
 
   const scaleStats = [
@@ -128,7 +129,7 @@ async function DashboardContent({
     {
       title: "Token 消耗",
       value: usage.totalTokens.toLocaleString("zh-CN"),
-      hint: `输入 ${usage.inputTokens.toLocaleString("zh-CN")} · 输出 ${usage.outputTokens.toLocaleString("zh-CN")}`,
+      hint: `配额 ${quota.usedPercent.toFixed(1)}%（上限 ${quota.limit.toLocaleString("zh-CN")}）`,
       icon: <CoinsIcon className="size-4" />,
     },
     {
@@ -148,9 +149,7 @@ async function DashboardContent({
   return (
     <div className="mx-auto max-w-6xl space-y-8">
       <div>
-        <h1 className="font-heading text-2xl font-semibold">
-          工作台
-        </h1>
+        <h1 className="font-heading text-2xl font-semibold">工作台</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           管理 {membership.orgName} 的知识资产和 AI 问答。
         </p>
@@ -189,9 +188,7 @@ async function DashboardContent({
 
         <CardContent>
           {spaces.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              还没有知识空间。
-            </p>
+            <p className="text-sm text-muted-foreground">还没有知识空间。</p>
           ) : (
             <div className="space-y-2">
               {spaces.map((space) => (
@@ -206,9 +203,7 @@ async function DashboardContent({
                     </p>
                   </div>
 
-                  <Badge variant="outline">
-                    {space.documentCount} 份文档
-                  </Badge>
+                  <Badge variant="outline">{space.documentCount} 份文档</Badge>
                 </div>
               ))}
             </div>
@@ -240,9 +235,7 @@ function MetricCard({
 
         <CardTitle className="text-2xl">{value}</CardTitle>
 
-        {hint ? (
-          <p className="text-xs text-muted-foreground">{hint}</p>
-        ) : null}
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
       </CardHeader>
     </Card>
   );
