@@ -115,6 +115,9 @@ export function ChatPanel({
       if (!response.ok) {
         const data = await response.json().catch(() => null);
         setError(data?.error ?? `请求失败（${response.status}）`);
+        setTurns((prev) =>
+          prev.filter((turn) => turn.id !== assistantId),
+        );
         return;
       }
 
@@ -175,6 +178,11 @@ export function ChatPanel({
       }
       console.error(streamError);
       setError("连接中断，请重试");
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.id === assistantId && turn.content.length === 0 ? { ...turn, content: "回答失败，请稍后重试。"} : turn
+        ),
+      );
     } finally {
       abortRef.current = null;
       setIsStreaming(false);
